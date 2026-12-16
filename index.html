@@ -13,7 +13,10 @@
         <p class="eyebrow">RIDE CONTROL // OPERATIONS</p>
         <h1>Dark Ride Simulator</h1>
       </div>
-      <div class="system-pill" id="systemStatus">SYSTEM NORMAL</div>
+      <div class="topbar-actions">
+        <button id="modeToggleBtn" class="ghost">Operations Lab</button>
+        <div class="system-pill" id="systemStatus">SYSTEM NORMAL</div>
+      </div>
     </header>
 
     <section class="dashboard-grid">
@@ -32,11 +35,30 @@
 
         <div class="canvas-wrap">
           <canvas id="rideCanvas" width="1200" height="720"></canvas>
+
+          <div id="gameHud" class="game-hud hidden">
+            <div><span>Shift</span><strong id="gameTime">3:00</strong></div>
+            <div><span>Guests delivered</span><strong id="gameGuests">0</strong></div>
+            <div><span>Goal</span><strong id="gameGoal">—</strong></div>
+            <div class="game-hud-hint">Click a <b>red signal</b> to clear one vehicle into the next block.</div>
+          </div>
+
+          <div id="gameModal" class="game-modal hidden">
+            <div class="game-card">
+              <p class="eyebrow" id="gameModalEyebrow">LEVEL 1</p>
+              <h2 id="gameModalTitle">Opening Night</h2>
+              <div id="gameModalBody" class="game-modal-body"></div>
+              <div class="game-modal-actions">
+                <button id="gamePrimaryBtn" class="primary">Start Shift</button>
+                <button id="gameSecondaryBtn" class="ghost">Operations Lab</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
       <aside class="control-stack">
-        <section class="panel">
+        <section class="panel lab-only">
           <div class="panel-heading compact">
             <div>
               <p class="eyebrow">DISPATCH</p>
@@ -80,7 +102,7 @@
             <div class="telemetry-row"><span>Guests</span><strong id="vehicleOnboard">—</strong></div>
             <div class="telemetry-row"><span>Lap</span><strong id="vehicleLap">—</strong></div>
 
-            <div class="button-grid vehicle-actions">
+            <div class="button-grid vehicle-actions lab-only">
               <button id="faultBtn" class="danger">Inject Fault</button>
               <button id="recoverBtn">Recover Vehicle</button>
               <button id="maintenanceBtn">Route to Maintenance</button>
@@ -119,7 +141,7 @@
           </div>
         </div>
         <div id="blockBoard" class="block-board"></div>
-        <div class="block-control-row">
+        <div class="block-control-row lab-only">
           <select id="blockSelect" aria-label="Select block">
             <option value="B0">B0 // Station</option>
             <option value="B1">B1 // Gallery</option>
@@ -143,14 +165,14 @@
           <div><span>Queue</span><strong id="queueMetric">0</strong></div>
           <div><span>Loaded</span><strong id="loadedMetric">0</strong></div>
         </div>
-        <label class="field-label" for="arrivalRateRange">
+        <label class="field-label lab-only" for="arrivalRateRange">
           Guest arrivals
           <span id="arrivalRateValue">24/min</span>
         </label>
-        <input id="arrivalRateRange" type="range" min="0" max="60" value="24" step="2" />
+        <input id="arrivalRateRange" class="lab-only" type="range" min="0" max="60" value="24" step="2" />
       </section>
 
-      <section class="panel ops-panel">
+      <section class="panel ops-panel lab-only">
         <div class="panel-heading compact">
           <div>
             <p class="eyebrow">SCENARIOS</p>
@@ -169,7 +191,7 @@
         <div id="alarmList" class="alarm-list">No active alarms.</div>
       </section>
 
-      <section class="panel ops-panel">
+      <section class="panel ops-panel lab-only">
         <div class="panel-heading compact">
           <div>
             <p class="eyebrow">DESIGN + SHOW</p>
@@ -206,6 +228,7 @@
     </section>
   </main>
 
-  <script src="src/routeGraph.js"></script>\n  <script src="src/app.js"></script>
+  <script src="src/routeGraph.js"></script>
+  <script src="src/app.js"></script>
 </body>
 </html>

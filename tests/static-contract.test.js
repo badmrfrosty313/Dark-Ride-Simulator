@@ -58,6 +58,10 @@ const contracts = [
   ["show control", "showTimelines"],
   ["maintenance branch reservation", "maintenanceBranchOwner"],
   ["design mode", "blockBoundaryRange"],
+  ["game levels", "const LEVELS"],
+  ["player-controlled signals", "clearedSignals"],
+  ["safety stop fails the shift", "released a vehicle into an occupied block"],
+  ["game test hook", "window.DarkRideGame"],
 ];
 
 for (const [name, token] of contracts) {

@@ -228,3 +228,10 @@ Passed:
 **V1 has reached credits.**
 
 Further work should be treated as V2 / DLC, not as unfinished V1 scope.
+
+
+## Game mode (branch `game-mode`)
+
+Work toward a commercial Steam release started 2026-12-16. The game layer sits on
+top of this engine; the Operations Lab remains reachable from the header button.
+See `docs/GAME_DESIGN.md` for the design, the day-by-day roadmap and balance notes.

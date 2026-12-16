@@ -57,7 +57,60 @@
     blockBoundaryRange: document.getElementById("blockBoundaryRange"),
     blockBoundaryValue: document.getElementById("blockBoundaryValue"),
     showBoard: document.getElementById("showBoard"),
+    modeToggleBtn: document.getElementById("modeToggleBtn"),
+    gameHud: document.getElementById("gameHud"),
+    gameTime: document.getElementById("gameTime"),
+    gameGuests: document.getElementById("gameGuests"),
+    gameGoal: document.getElementById("gameGoal"),
+    gameModal: document.getElementById("gameModal"),
+    gameModalEyebrow: document.getElementById("gameModalEyebrow"),
+    gameModalTitle: document.getElementById("gameModalTitle"),
+    gameModalBody: document.getElementById("gameModalBody"),
+    gamePrimaryBtn: document.getElementById("gamePrimaryBtn"),
+    gameSecondaryBtn: document.getElementById("gameSecondaryBtn"),
   };
+
+  // ---------- Game layer ----------
+  // The player is the interlocking: block entries listed in manualSignals only
+  // admit a vehicle after the player clears that signal. A cleared signal admits
+  // exactly one vehicle and is NOT checked against occupancy: releasing into an
+  // occupied block trips the real safety diagnostics and fails the shift.
+  const LEVELS = [
+    {
+      id: "L1",
+      number: 1,
+      name: "Opening Night",
+      brief:
+        "First night with guests. Four vehicles, and two signals are yours: " +
+        "<b>B1</b> (dispatch out of the station) and <b>B3</b> (into The Void). " +
+        "Every other block runs on automatic. Watch for <b>yellow</b> blocks: " +
+        "empty, but a vehicle already holds the reservation.",
+      vehicles: 4,
+      shiftSeconds: 180,
+      arrivalsPerMinute: 48,
+      manualSignals: ["B1", "B3"],
+      // Balanced by bots (docs/GAME_DESIGN.md): late reaction ~78,
+      // instant reaction 96, anticipating clears 120.
+      stars: [72, 96, 114],
+    },
+  ];
+
+  const game = {
+    enabled: true,
+    level: LEVELS[0],
+    phase: "BRIEF", // BRIEF | RUNNING | RESULT
+    timeLeft: 0,
+    clearedSignals: new Set(),
+    result: null, // { passed, stars, guests, reason }
+  };
+
+  function gameRunning() {
+    return game.enabled && game.phase === "RUNNING";
+  }
+
+  function isManualSignal(blockId) {
+    return gameRunning() && game.level.manualSignals.includes(blockId);
+  }
 
   const CONFIG = {
     cruiseSpeed: 112,
@@ -633,6 +686,19 @@
       if (distanceToEnd > CONFIG.reservationRequestDistance) continue;
       if (vehicle.reservedBlockId === next.id && blockReservations.get(next.id) === vehicle.id) continue;
 
+      if (isManualSignal(next.id)) {
+        if (!game.clearedSignals.has(next.id) || lockedBlocks.has(next.id)) continue;
+
+        // Player authority: admit this vehicle whatever the block holds.
+        game.clearedSignals.delete(next.id);
+        releaseVehicleReservation(vehicle);
+        blockReservations.set(next.id, vehicle.id);
+        vehicle.reservedBlockId = next.id;
+        blockHoldLog.delete(vehicle.id);
+        logEvent("SIGNAL", `${vehicle.id} admitted into ${next.id} // ${next.name} on your signal.`, "good");
+        continue;
+      }
+
       const occupants = blockOccupants(next.id).filter((occupant) => occupant.id !== vehicle.id);
       const owner = blockReservations.get(next.id);
 
@@ -910,6 +976,139 @@
     }
   }
 
+  function starsFor(level, guests) {
+    return level.stars.filter((threshold) => guests >= threshold).length;
+  }
+
+  function endShift(reason) {
+    const guests = guestCompletions;
+    const stars = reason ? 0 : starsFor(game.level, guests);
+    game.phase = "RESULT";
+    game.result = { passed: !reason && stars > 0, stars, guests, reason: reason || null };
+    game.clearedSignals.clear();
+    if (!reason) assertRideStop("MANUAL", "Shift over. Ride closed for the night.");
+    logEvent(
+      "SHIFT",
+      reason ? `Shift failed: ${reason}` : `Shift complete: ${guests} guests, ${stars} star(s).`,
+      reason || stars === 0 ? "error" : "good"
+    );
+    renderGameModal();
+  }
+
+  function updateGame(dt) {
+    if (!gameRunning()) return;
+
+    if (rideStopped && rideStopSource === "SAFETY") {
+      endShift("you released a vehicle into an occupied block. Safety stop.");
+      return;
+    }
+
+    game.timeLeft = Math.max(0, game.timeLeft - dt);
+    if (game.timeLeft <= 0) endShift(null);
+  }
+
+  function startLevel(level = game.level) {
+    game.enabled = true;
+    game.level = level;
+    resetSimulation();
+    ui.arrivalRateRange.value = String(level.arrivalsPerMinute);
+    game.phase = "RUNNING";
+    game.timeLeft = level.shiftSeconds;
+    game.clearedSignals.clear();
+    game.result = null;
+    logEvent("SHIFT", `Level ${level.number}: ${level.name}. Shift started. Signals ${level.manualSignals.join(", ")} are yours.`, "good");
+    renderGameModal();
+    updateUi();
+  }
+
+  function showBrief(level = game.level) {
+    game.enabled = true;
+    game.level = level;
+    game.phase = "BRIEF";
+    game.result = null;
+    resetSimulation();
+    assertRideStop("MANUAL");
+    renderGameModal();
+    updateUi();
+  }
+
+  function setLabMode() {
+    game.enabled = false;
+    game.phase = "BRIEF";
+    game.clearedSignals.clear();
+    resetSimulation();
+    renderGameModal();
+    updateUi();
+  }
+
+  function renderGameModal() {
+    document.body.classList.toggle("game-mode", game.enabled);
+    ui.modeToggleBtn.textContent = game.enabled ? "Operations Lab" : "Play Game";
+    ui.gameHud.classList.toggle("hidden", !gameRunning());
+
+    const showModal = game.enabled && game.phase !== "RUNNING";
+    ui.gameModal.classList.toggle("hidden", !showModal);
+    if (!showModal) return;
+
+    const level = game.level;
+    ui.gameModalEyebrow.textContent = `LEVEL ${level.number}`;
+    ui.gameModalTitle.textContent = level.name;
+
+    if (game.phase === "BRIEF") {
+      ui.gameModalBody.innerHTML = `
+        <p>${level.brief}</p>
+        <ul>
+          <li>Click a <b>red signal</b> to clear it. It admits <b>one</b> vehicle, then goes red again.</li>
+          <li>Never admit a vehicle into a block that is already occupied (red on the block board). That is a safety stop and the shift ends.</li>
+          <li>Deliver guests before the ${Math.round(level.shiftSeconds / 60)}-minute shift ends.</li>
+        </ul>
+        <p>Goal: <b>${level.stars[0]}</b> guests for one star, ${level.stars[1]} for two, ${level.stars[2]} for three.</p>`;
+      ui.gamePrimaryBtn.textContent = "Start Shift";
+      return;
+    }
+
+    const result = game.result;
+    const starsHtml = [0, 1, 2]
+      .map((index) => `<span class="${index < result.stars ? "" : "off"}">★</span>`)
+      .join("");
+    ui.gameModalBody.innerHTML = `
+      <div class="game-stars">${starsHtml}</div>
+      <p class="${result.passed ? "game-result-pass" : "game-result-fail"}">
+        ${result.reason ? `Shift failed: ${result.reason}` : result.passed ? "Shift complete." : "Shift over. Not enough guests delivered."}
+      </p>
+      <p>Guests delivered: <b>${result.guests}</b> (goal ${level.stars[0]}).</p>`;
+    ui.gamePrimaryBtn.textContent = "Retry Shift";
+  }
+
+  function signalAtPoint(point) {
+    if (!gameRunning()) return null;
+    for (const blockId of game.level.manualSignals) {
+      const block = blocks.find((candidate) => candidate.id === blockId);
+      if (!block) continue;
+      const lamp = signalLampPoint(block);
+      if (Math.hypot(point.x - lamp.x, point.y - lamp.y) <= 24) return blockId;
+    }
+    return null;
+  }
+
+  function signalLampPoint(block) {
+    const point = pointAtDistance(block.start);
+    // Offset the lamp to the left of travel so it does not sit on the track.
+    return {
+      x: point.x + Math.cos(point.heading - Math.PI / 2) * 30,
+      y: point.y + Math.sin(point.heading - Math.PI / 2) * 30,
+    };
+  }
+
+  function vehicleWaitingFor(blockId) {
+    return vehicles.some((vehicle) => {
+      if (vehicle.faulted || vehicle.maintenanceState !== "NONE") return false;
+      const current = blockAtDistance(vehicle.distance);
+      const next = nextBlock(current);
+      return next && next.id === blockId && vehicle.state === "BLOCK HOLD";
+    });
+  }
+
   function update(dt) {
     simulationSeconds += dt;
     updateShowControl(dt);
@@ -937,6 +1136,7 @@
     }
 
     runSafetyDiagnostics();
+    updateGame(dt);
     updateFullDrill(dt);
 
     if (autoDispatch && !rideStopped) {
@@ -1063,6 +1263,52 @@
     ctx.restore();
   }
 
+  function drawGameSignals() {
+    if (!gameRunning()) return;
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 180);
+
+    ctx.save();
+    for (const blockId of game.level.manualSignals) {
+      const block = blocks.find((candidate) => candidate.id === blockId);
+      if (!block) continue;
+
+      const lamp = signalLampPoint(block);
+      const cleared = game.clearedSignals.has(blockId);
+      const waiting = !cleared && vehicleWaitingFor(blockId);
+      const color = cleared ? "#68d49a" : "#ff4f5e";
+
+      if (waiting) {
+        ctx.strokeStyle = `rgba(255, 214, 107, ${0.35 + 0.55 * pulse})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(lamp.x, lamp.y, 19 + pulse * 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = "#0a1418";
+      ctx.strokeStyle = "#3b5866";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(lamp.x, lamp.y, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(lamp.x, lamp.y, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = "#e9f1f6";
+      ctx.font = "800 11px ui-sans-serif, system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(blockId, lamp.x, lamp.y - 22);
+    }
+    ctx.restore();
+  }
+
   function drawMaintenanceBay() {
     const [station, bay] = routeGraph.maintenanceCoordinates();
 
@@ -1171,7 +1417,9 @@
       drawVehicle(vehicle);
     }
 
-    if (rideStopped) {
+    drawGameSignals();
+
+    if (rideStopped && !(game.enabled && game.phase !== "RUNNING")) {
       ctx.save();
       ctx.fillStyle = "rgba(30, 4, 7, 0.35)";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -1363,6 +1611,17 @@
       : 0;
     ui.throughputMetric.textContent = String(throughput);
 
+    if (gameRunning()) {
+      const seconds = Math.ceil(game.timeLeft);
+      ui.gameTime.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      ui.gameTime.classList.toggle("urgent", seconds <= 20);
+      ui.gameGuests.textContent = String(guestCompletions);
+      const nextStar = game.level.stars.find((threshold) => guestCompletions < threshold);
+      ui.gameGoal.textContent = nextStar
+        ? `${nextStar} for ${game.level.stars.indexOf(nextStar) + 1}★`
+        : "3★ reached";
+    }
+
     renderBlockBoard();
     renderAlarms();
     renderShowBoard();
@@ -1475,11 +1734,18 @@
     ui.arrivalRateRange.value = "24";
     ui.eventLog.innerHTML = "";
 
-    const seeded = [
-      createVehicle(0, false),
-      createVehicle(totalLength * 0.34, false),
-      createVehicle(totalLength * 0.68, false),
-    ];
+    // The lab keeps its original three-vehicle seeding. Game levels seed their
+    // own fleet, one vehicle per distinct block so the shift starts legal.
+    const seeded = game.enabled && game.level.vehicles !== 3
+      ? Array.from({ length: Math.min(game.level.vehicles, blocks.length) }, (_, index) => {
+          const block = blocks[Math.floor((index * blocks.length) / game.level.vehicles)];
+          return createVehicle(index === 0 ? 0 : block.start + 12, false);
+        })
+      : [
+          createVehicle(0, false),
+          createVehicle(totalLength * 0.34, false),
+          createVehicle(totalLength * 0.68, false),
+        ];
 
     for (const vehicle of seeded) {
       vehicle.onboardGuests = CONFIG.seatsPerVehicle;
@@ -1487,7 +1753,7 @@
     }
 
     selectedVehicleId = seeded[0].id;
-    logEvent("SYSTEM", "Simulation initialized with three ride vehicles.", "good");
+    logEvent("SYSTEM", `Simulation initialized with ${seeded.length} ride vehicles.`, "good");
     logEvent("SYSTEM", "Ride control online. Manual dispatch available when station is clear.");
     updateUi();
   }
@@ -1819,8 +2085,57 @@
   });
 
   canvas.addEventListener("click", (event) => {
-    if (!designMode) selectVehicleFromPointer(event);
+    if (designMode) return;
+
+    const signal = signalAtPoint(canvasPoint(event));
+    if (signal) {
+      if (game.clearedSignals.has(signal)) {
+        game.clearedSignals.delete(signal);
+        logEvent("SIGNAL", `${signal} returned to red.`);
+      } else {
+        game.clearedSignals.add(signal);
+        logEvent("SIGNAL", `${signal} cleared for one vehicle.`, "good");
+      }
+      return;
+    }
+
+    selectVehicleFromPointer(event);
   });
+
+  ui.modeToggleBtn.addEventListener("click", () => {
+    if (game.enabled) setLabMode();
+    else showBrief();
+  });
+
+  ui.gamePrimaryBtn.addEventListener("click", () => startLevel());
+  ui.gameSecondaryBtn.addEventListener("click", setLabMode);
+
+  // Test / debug hook. Lets automated tests drive the game deterministically.
+  window.DarkRideGame = {
+    levels: LEVELS,
+    state: () => ({
+      phase: game.phase,
+      enabled: game.enabled,
+      timeLeft: game.timeLeft,
+      guests: guestCompletions,
+      result: game.result,
+      cleared: [...game.clearedSignals],
+      waiting: game.level.manualSignals.filter((id) => vehicleWaitingFor(id)),
+      occupied: Object.fromEntries(blocks.map((block) => [block.id, blockOccupants(block.id).length])),
+      reserved: Object.fromEntries(blocks.map((block) => [block.id, blockReservations.get(block.id) || null])),
+      lamps: Object.fromEntries(
+        game.level.manualSignals
+          .map((id) => blocks.find((block) => block.id === id))
+          .filter(Boolean)
+          .map((block) => [block.id, signalLampPoint(block)])
+      ),
+    }),
+    start: (index = 0) => startLevel(LEVELS[index]),
+    clear: (blockId) => game.clearedSignals.add(blockId),
+    step: (seconds, dt = 1 / 60) => {
+      for (let t = 0; t < seconds; t += dt) update(dt);
+    },
+  };
 
   function frame(timestamp) {
     const rawDt = (timestamp - lastFrameTime) / 1000;
@@ -1832,7 +2147,7 @@
     requestAnimationFrame(frame);
   }
 
-  resetSimulation();
+  showBrief(LEVELS[0]);
   requestAnimationFrame((timestamp) => {
     lastFrameTime = timestamp;
     frame(timestamp);
